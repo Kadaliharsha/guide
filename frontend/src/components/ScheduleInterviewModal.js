@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { toast } from 'react-hot-toast';
+import { scheduleInterview } from '../api';
 import './ScheduleInterviewModal.css';
 
 function ScheduleInterviewModal({ candidateId, candidateName, onClose, onSchedule }) {
@@ -30,38 +32,25 @@ function ScheduleInterviewModal({ candidateId, candidateName, onClose, onSchedul
     setError(null);
 
     try {
-      const response = await fetch('http://localhost:8000/schedule', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          candidate_id: candidateId,
-          interviewer_name: formData.interviewer_name,
-          interview_date: formData.interview_date,
-          interview_time: formData.interview_time,
-          interview_type: formData.interview_type,
-          notes: formData.notes,
-          candidate_email: formData.candidate_email || null,
-          cc_emails: formData.cc_emails ? formData.cc_emails.split(',').map(e => e.trim()).filter(e => e) : null
-        }),
+      const result = await scheduleInterview({
+        candidate_id: candidateId,
+        interviewer_name: formData.interviewer_name,
+        interview_date: formData.interview_date,
+        interview_time: formData.interview_time,
+        interview_type: formData.interview_type,
+        notes: formData.notes,
+        candidate_email: formData.candidate_email || null,
+        cc_emails: formData.cc_emails
+          ? formData.cc_emails.split(',').map((e) => e.trim()).filter(Boolean)
+          : null,
       });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to schedule interview');
-      }
-
-      const result = await response.json();
       setEmailPreview(result.email_preview);
       setEmailSent(result.email_sent);
       setSuccess(true);
-
-      if (onSchedule) {
-        onSchedule(result.scheduled_interview);
-      }
+      if (onSchedule) onSchedule(result.scheduled_interview);
     } catch (err) {
       setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }

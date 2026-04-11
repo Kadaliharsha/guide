@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Toaster, toast } from 'react-hot-toast';
 import './App.css';
 import CandidateTable from './components/CandidateTable';
 import CandidateDetail from './components/CandidateDetail';
@@ -6,79 +7,56 @@ import JobRequirementsForm from './components/JobRequirementsForm';
 import InterviewSession from './components/InterviewSession';
 import ScheduleInterviewModal from './components/ScheduleInterviewModal';
 import Dashboard from './components/Dashboard';
+import ErrorBoundary from './components/ErrorBoundary';
+import {
+  getCandidates,
+  getFilteredCandidates,
+  getCandidate,
+  processResumes,
+} from './api';
 
 function App() {
   const [candidates, setCandidates] = useState([]);
+  const [filteredCandidates, setFilteredCandidates] = useState([]);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [processing, setProcessing] = useState(false);
   const [showRequirementsForm, setShowRequirementsForm] = useState(false);
   const [interviewCandidate, setInterviewCandidate] = useState(null);
   const [scheduleCandidate, setScheduleCandidate] = useState(null);
-
-  // Fetch candidates on component mount
-  useEffect(() => {
-    fetchCandidates();
-  }, []);
-
-  const [filteredCandidates, setFilteredCandidates] = useState([]);
-  const [activeTab, setActiveTab] = useState('ranked'); // 'ranked' or 'filtered'
+  const [activeTab, setActiveTab] = useState('ranked');
   const [disclaimer, setDisclaimer] = useState('');
 
-  const fetchCandidates = async () => {
+  const fetchCandidates = useCallback(async () => {
     try {
       setLoading(true);
-      setError(null);
-      const response = await fetch('http://localhost:8000/candidates');
-      if (!response.ok) {
-        throw new Error('Failed to fetch candidates');
-      }
-      const data = await response.json();
-      setCandidates(data.candidates || data); // Handle both old and new format
-      setDisclaimer(data.disclaimer || '');
-      
-      // Also fetch filtered out candidates
-      const filteredResponse = await fetch('http://localhost:8000/candidates/filtered-out');
-      if (filteredResponse.ok) {
-        const filteredData = await filteredResponse.json();
-        setFilteredCandidates(filteredData.candidates || []);
-      }
+      const [ranked, filtered] = await Promise.all([
+        getCandidates(),
+        getFilteredCandidates(),
+      ]);
+      setCandidates(ranked.candidates || []);
+      setDisclaimer(ranked.disclaimer || '');
+      setFilteredCandidates(filtered.candidates || []);
     } catch (err) {
-      setError(err.message);
-      console.error('Error fetching candidates:', err);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchCandidates();
+  }, [fetchCandidates]);
 
   const handleProcessResumes = async () => {
+    const toastId = toast.loading('Processing resumes...');
     try {
       setProcessing(true);
-      setError(null);
-      const response = await fetch('http://localhost:8000/process-resumes', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          folder_path: 'resumes',
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to process resumes');
-      }
-
-      const result = await response.json();
-      alert(`Successfully processed ${result.candidates_processed} resumes!`);
-      
-      // Refresh candidates list
+      const result = await processResumes();
+      toast.success(`Processed ${result.candidates_processed} resumes — ${result.total_candidates} ranked`, { id: toastId });
       await fetchCandidates();
     } catch (err) {
-      setError(err.message);
-      console.error('Error processing resumes:', err);
+      toast.error(err.message, { id: toastId });
     } finally {
       setProcessing(false);
     }
@@ -86,74 +64,46 @@ function App() {
 
   const handleCandidateClick = async (candidateId) => {
     try {
-      const response = await fetch(`http://localhost:8000/candidates/${candidateId}`);
-      if (!response.ok) {
-        throw new Error('Failed to fetch candidate details');
-      }
-      const data = await response.json();
+      const data = await getCandidate(candidateId);
       setSelectedCandidate(data);
     } catch (err) {
-      setError(err.message);
-      console.error('Error fetching candidate details:', err);
+      toast.error(err.message);
     }
-  };
-
-  const handleCloseDetail = () => {
-    setSelectedCandidate(null);
   };
 
   return (
     <div className="App">
+      <Toaster position="top-right" toastOptions={{ duration: 4000 }} />
+
       <header className="App-header">
-        <h1>Hire & Seek</h1>
-        <p className="subtitle" style={{fontSize: '1.5rem'}}>Seek the "Best", Hire with "Confidence"</p>
+        <h1>Hire &amp; Seek</h1>
+        <p className="subtitle">Seek the "Best", Hire with "Confidence"</p>
       </header>
 
       <main className="App-main">
         <div className="controls">
-          <button
-            onClick={() => setShowRequirementsForm(true)}
-            className="requirements-button"
-          >
+          <button onClick={() => setShowRequirementsForm(true)} className="requirements-button">
             ⚙️ Job Requirements
           </button>
-          <button
-            onClick={handleProcessResumes}
-            disabled={processing}
-            className="process-button"
-          >
+          <button onClick={handleProcessResumes} disabled={processing} className="process-button">
             {processing ? 'Processing...' : '📄 Process Resumes'}
           </button>
-          <button
-            onClick={fetchCandidates}
-            disabled={loading}
-            className="refresh-button"
-          >
+          <button onClick={fetchCandidates} disabled={loading} className="refresh-button">
             {loading ? 'Loading...' : '🔄 Refresh'}
           </button>
         </div>
 
-        {error && (
-          <div className="error-message">
-            <strong>Error:</strong> {error}
-          </div>
-        )}
+        <ErrorBoundary>
+          <Dashboard onRefresh={fetchCandidates} />
+        </ErrorBoundary>
 
-        {/* Dashboard always visible on main page */}
-        <Dashboard onRefresh={fetchCandidates} />
-
-        {/* Candidate Table Section */}
-        {disclaimer && (
-          <div className="disclaimer-banner">
-            {disclaimer}
-          </div>
-        )}
+        {disclaimer && <div className="disclaimer-banner">{disclaimer}</div>}
 
         {loading && candidates.length === 0 && filteredCandidates.length === 0 ? (
           <div className="loading">Loading candidates...</div>
         ) : candidates.length === 0 && filteredCandidates.length === 0 ? (
           <div className="empty-state">
-            <p>No candidates found. Click "Process Resumes" to analyze resumes from the /resumes folder.</p>
+            <p>No candidates found. Click "Process Resumes" to analyse resumes from the /resumes folder.</p>
           </div>
         ) : (
           <div className="candidates-container">
@@ -176,63 +126,63 @@ function App() {
               <CandidateTable
                 candidates={candidates}
                 onCandidateClick={handleCandidateClick}
-                onScheduleInterview={(candidateId, candidateName) => {
-                  setScheduleCandidate({ id: candidateId, name: candidateName });
-                }}
+                onScheduleInterview={(id, name) => setScheduleCandidate({ id, name })}
               />
             ) : (
               <CandidateTable
                 candidates={filteredCandidates}
                 onCandidateClick={handleCandidateClick}
-                isFilteredOut={true}
+                isFilteredOut
               />
             )}
           </div>
         )}
 
         {selectedCandidate && (
-          <CandidateDetail
-            candidate={selectedCandidate}
-            onClose={handleCloseDetail}
-            onStartInterview={(candidateId, candidateName) => {
-              setInterviewCandidate({ id: candidateId, name: candidateName });
-              setSelectedCandidate(null); // Close detail view
-            }}
-            onScheduleInterview={(candidateId, candidateName) => {
-              setScheduleCandidate({ id: candidateId, name: candidateName });
-              setSelectedCandidate(null); // Close detail view
-            }}
-          />
+          <ErrorBoundary>
+            <CandidateDetail
+              candidate={selectedCandidate}
+              onClose={() => setSelectedCandidate(null)}
+              onStartInterview={(id, name) => {
+                setInterviewCandidate({ id, name });
+                setSelectedCandidate(null);
+              }}
+              onScheduleInterview={(id, name) => {
+                setScheduleCandidate({ id, name });
+                setSelectedCandidate(null);
+              }}
+            />
+          </ErrorBoundary>
         )}
 
         {interviewCandidate && (
-          <InterviewSession
-            candidateId={interviewCandidate.id}
-            candidateName={interviewCandidate.name}
-            onClose={() => setInterviewCandidate(null)}
-          />
+          <ErrorBoundary>
+            <InterviewSession
+              candidateId={interviewCandidate.id}
+              candidateName={interviewCandidate.name}
+              onClose={() => setInterviewCandidate(null)}
+            />
+          </ErrorBoundary>
         )}
 
         {showRequirementsForm && (
-          <JobRequirementsForm
-            onRequirementsUpdate={(requirements) => {
-              // Refresh candidates after requirements update
-              fetchCandidates();
-            }}
-            onClose={() => setShowRequirementsForm(false)}
-          />
+          <ErrorBoundary>
+            <JobRequirementsForm
+              onRequirementsUpdate={() => fetchCandidates()}
+              onClose={() => setShowRequirementsForm(false)}
+            />
+          </ErrorBoundary>
         )}
 
         {scheduleCandidate && (
-          <ScheduleInterviewModal
-            candidateId={scheduleCandidate.id}
-            candidateName={scheduleCandidate.name}
-            onClose={() => setScheduleCandidate(null)}
-            onSchedule={(scheduledInterview) => {
-              console.log('Interview scheduled:', scheduledInterview);
-              // Optionally refresh or show notification
-            }}
-          />
+          <ErrorBoundary>
+            <ScheduleInterviewModal
+              candidateId={scheduleCandidate.id}
+              candidateName={scheduleCandidate.name}
+              onClose={() => setScheduleCandidate(null)}
+              onSchedule={() => toast.success('Interview scheduled successfully')}
+            />
+          </ErrorBoundary>
         )}
       </main>
     </div>
@@ -240,4 +190,3 @@ function App() {
 }
 
 export default App;
-

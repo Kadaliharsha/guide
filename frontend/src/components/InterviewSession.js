@@ -1,55 +1,63 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { toast } from 'react-hot-toast';
+import {
+  createInterview,
+  startInterview as apiStartInterview,
+  askQuestion as apiAskQuestion,
+  submitAnswer as apiSubmitAnswer,
+  endInterview as apiEndInterview,
+  getInterview,
+} from '../api';
 import './InterviewSession.css';
 
 function InterviewSession({ candidateId, candidateName, onClose }) {
   const [sessionId, setSessionId] = useState(null);
   const [session, setSession] = useState(null);
-  const [status, setStatus] = useState('scheduled'); // scheduled, in_progress, completed
+  const [status, setStatus] = useState('scheduled');
   const [currentQuestion, setCurrentQuestion] = useState('');
   const [currentAnswer, setCurrentAnswer] = useState('');
   const [evaluation, setEvaluation] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [insights, setInsights] = useState([]);
   const [competencyScores, setCompetencyScores] = useState([]);
 
-  useEffect(() => {
-    // Create interview session on mount
-    createSession();
-  }, []);
+  // Track session ID in a ref so cleanup can access it without stale closure
+  const sessionIdRef = useRef(null);
 
-  const createSession = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch('http://localhost:8000/interviews', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          candidate_id: candidateId,
-          interviewer_name: 'Interviewer'
-        })
-      });
-      const data = await response.json();
-      setSessionId(data.id);
-      setSession(data);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    let cancelled = false;
+
+    const init = async () => {
+      try {
+        setLoading(true);
+        const data = await createInterview(candidateId);
+        if (!cancelled) {
+          setSessionId(data.id);
+          sessionIdRef.current = data.id;
+          setSession(data);
+        }
+      } catch (err) {
+        if (!cancelled) toast.error(`Could not create session: ${err.message}`);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    init();
+
+    // Cleanup: if component unmounts before interview starts, nothing to clean up
+    // (sessions are lightweight; no server-side cleanup endpoint exists)
+    return () => { cancelled = true; };
+  }, [candidateId]);
 
   const startInterview = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`http://localhost:8000/interviews/${sessionId}/start`, {
-        method: 'POST'
-      });
-      const data = await response.json();
+      const data = await apiStartInterview(sessionId);
       setSession(data);
       setStatus('in_progress');
     } catch (err) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -57,17 +65,13 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
 
   const askQuestion = async () => {
     if (!currentQuestion.trim()) return;
-    
     try {
       setLoading(true);
-      const response = await fetch(`http://localhost:8000/interviews/${sessionId}/ask?question=${encodeURIComponent(currentQuestion)}`, {
-        method: 'POST'
-      });
-      const data = await response.json();
+      const data = await apiAskQuestion(sessionId, currentQuestion);
       setSession(data);
       setCurrentQuestion('');
     } catch (err) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -75,49 +79,23 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
 
   const submitAnswer = async () => {
     if (!currentAnswer.trim() || !session?.current_question) return;
-    
     try {
       setLoading(true);
-      setError(null);
-      const response = await fetch(`http://localhost:8000/interviews/${sessionId}/answer`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          answer_text: currentAnswer,
-          question: session.current_question
-        })
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to evaluate answer');
-      }
-      
-      const data = await response.json();
+      const data = await apiSubmitAnswer(sessionId, currentAnswer, session.current_question);
       setEvaluation(data);
-      
-      // Update insights and competency scores
-      setInsights(prev => [...prev, ...(data.insights || [])]);
-      setCompetencyScores(prev => {
-        const updated = [...prev];
-        data.competency_scores?.forEach(newScore => {
-          const existing = updated.findIndex(s => s.competency === newScore.competency);
-          if (existing >= 0) {
-            updated[existing] = newScore;
-          } else {
-            updated.push(newScore);
-          }
-        });
-        return updated;
+
+      setInsights((prev) => [...prev, ...(data.insights || [])]);
+      setCompetencyScores((prev) => {
+        const map = Object.fromEntries(prev.map((s) => [s.competency, s]));
+        (data.competency_scores || []).forEach((s) => { map[s.competency] = s; });
+        return Object.values(map);
       });
-      
-      // Refresh session
-      const sessionResponse = await fetch(`http://localhost:8000/interviews/${sessionId}`);
-      const sessionData = await sessionResponse.json();
-      setSession(sessionData);
-      
+
+      const refreshed = await getInterview(sessionId);
+      setSession(refreshed);
       setCurrentAnswer('');
     } catch (err) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -126,27 +104,20 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
   const endInterview = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`http://localhost:8000/interviews/${sessionId}/end`, {
-        method: 'POST'
-      });
-      const data = await response.json();
+      const data = await apiEndInterview(sessionId);
       setSession(data);
       setStatus('completed');
+      toast.success('Interview session completed');
     } catch (err) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
   };
 
   const getInsightIcon = (type) => {
-    switch (type) {
-      case 'red_flag': return '🚩';
-      case 'insight': return '💡';
-      case 'context': return '📋';
-      case 'suggestion': return '💬';
-      default: return 'ℹ️';
-    }
+    const icons = { red_flag: '🚩', insight: '💡', context: '📋', suggestion: '💬' };
+    return icons[type] || 'ℹ️';
   };
 
   const getScoreColor = (score) => {
@@ -177,12 +148,6 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
         </div>
 
         <div className="interview-content">
-          {error && (
-            <div className="error-message">
-              <strong>Error:</strong> {error}
-            </div>
-          )}
-
           {status === 'scheduled' && (
             <div className="interview-start">
               <p>Ready to start the interview?</p>
@@ -225,8 +190,8 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
                     className="answer-input"
                     rows="5"
                   />
-                  <button 
-                    onClick={submitAnswer} 
+                  <button
+                    onClick={submitAnswer}
                     className="submit-button"
                     disabled={loading || !currentAnswer.trim() || !session?.current_question}
                   >
@@ -240,10 +205,9 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
                     <div className="overall-assessment">
                       <strong>Assessment:</strong> {evaluation.overall_assessment}
                     </div>
-                    
-                    {evaluation.follow_up_questions && evaluation.follow_up_questions.length > 0 && (
+                    {evaluation.follow_up_questions?.length > 0 && (
                       <div className="follow-up-questions">
-                        <strong>Suggested Follow-up Questions:</strong>
+                        <strong>Suggested Follow-ups:</strong>
                         <ul>
                           {evaluation.follow_up_questions.map((q, idx) => (
                             <li key={idx} onClick={() => setCurrentQuestion(q)} className="follow-up-item">
@@ -287,7 +251,7 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
                   <h3>Competency Scores</h3>
                   <div className="competency-scores">
                     {competencyScores.length === 0 ? (
-                      <p className="empty-competencies">No scores yet. Submit answers to see competency scores.</p>
+                      <p className="empty-competencies">No scores yet.</p>
                     ) : (
                       competencyScores.map((score, idx) => (
                         <div key={idx} className="competency-item">
@@ -295,16 +259,11 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
                           <div className="score-bar-container">
                             <div
                               className="score-bar"
-                              style={{
-                                width: `${score.score}%`,
-                                backgroundColor: getScoreColor(score.score)
-                              }}
+                              style={{ width: `${score.score}%`, backgroundColor: getScoreColor(score.score) }}
                             />
                             <span className="score-value">{score.score.toFixed(0)}</span>
                           </div>
-                          {score.evidence && (
-                            <div className="score-evidence">{score.evidence}</div>
-                          )}
+                          {score.evidence && <div className="score-evidence">{score.evidence}</div>}
                         </div>
                       ))
                     )}
@@ -317,7 +276,7 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
           {status === 'completed' && (
             <div className="interview-completed">
               <h3>Interview Completed</h3>
-              <p>Final competency scores and insights are available.</p>
+              <p>Final competency scores and insights are available above.</p>
               <button onClick={onClose} className="close-session-button">Close</button>
             </div>
           )}
@@ -328,4 +287,3 @@ function InterviewSession({ candidateId, candidateName, onClose }) {
 }
 
 export default InterviewSession;
-

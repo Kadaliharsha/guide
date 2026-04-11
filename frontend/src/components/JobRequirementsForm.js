@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'react-hot-toast';
+import { getRequirements, updateRequirements } from '../api';
 import './JobRequirementsForm.css';
 
 function JobRequirementsForm({ onRequirementsUpdate, onClose }) {
@@ -28,23 +30,20 @@ function JobRequirementsForm({ onRequirementsUpdate, onClose }) {
 
   const fetchRequirements = async () => {
     try {
-      const response = await fetch('http://localhost:8000/requirements');
-      if (response.ok) {
-        const data = await response.json();
-        setRequirements({
-          required_skills: data.required_skills || [],
-          preferred_skills: data.preferred_skills || [],
-          domain_requirements: data.domain_requirements || [],
-          min_experience: data.min_experience || 0,
-          hard_filters: data.hard_filters || {
-            guidewire_required: true,
-            min_experience: null,
-            max_experience: null,
-            location_required: null,
-            max_notice_period_days: null
-          }
-        });
-      }
+      const data = await getRequirements();
+      setRequirements({
+        required_skills: data.required_skills || [],
+        preferred_skills: data.preferred_skills || [],
+        domain_requirements: data.domain_requirements || [],
+        min_experience: data.min_experience || 0,
+        hard_filters: data.hard_filters || {
+          guidewire_required: true,
+          min_experience: null,
+          max_experience: null,
+          location_required: null,
+          max_notice_period_days: null,
+        },
+      });
     } catch (err) {
       console.error('Error fetching requirements:', err);
     }
@@ -93,32 +92,12 @@ function JobRequirementsForm({ onRequirementsUpdate, onClose }) {
     try {
       setLoading(true);
       setError(null);
-      
-      const response = await fetch('http://localhost:8000/requirements', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requirements),
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to update requirements');
-      }
-
-      const result = await response.json();
-      alert('Job requirements updated successfully! Candidates will be re-ranked.');
-      
-      if (onRequirementsUpdate) {
-        onRequirementsUpdate(requirements);
-      }
-      
-      if (onClose) {
-        onClose();
-      }
+      await updateRequirements(requirements);
+      toast.success('Requirements updated — candidates re-ranked');
+      if (onRequirementsUpdate) onRequirementsUpdate(requirements);
+      if (onClose) onClose();
     } catch (err) {
       setError(err.message);
-      console.error('Error updating requirements:', err);
     } finally {
       setLoading(false);
     }

@@ -179,11 +179,12 @@ async def get_statistics():
             track = c.get('recommended_track', 'Guidewire BA')
             track_distribution[track] = track_distribution.get(track, 0) + 1
     
-    # Score ranges
+    # Score ranges — access final_score correctly whether it's an object or dict
     score_ranges = {"70-100": 0, "50-69": 0, "0-49": 0}
     for c in store:
         if isinstance(c, dict) and 'score_breakdown' in c:
-            score = c['score_breakdown'].final_score
+            sb = c['score_breakdown']
+            score = sb.final_score if hasattr(sb, 'final_score') else sb.get('final_score', 0)
             if score >= 70:
                 score_ranges["70-100"] += 1
             elif score >= 50:

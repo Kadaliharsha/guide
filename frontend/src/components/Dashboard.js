@@ -1,252 +1,157 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid,
+} from 'recharts';
+import { getStatistics } from '../api';
 import './Dashboard.css';
+
+const FIT_COLORS   = ['#4caf50', '#ff9800', '#f44336'];
+const TRACK_COLORS = ['#667eea', '#f093fb'];
+const SCORE_COLORS = ['#4caf50', '#ff9800', '#f44336'];
+const EXP_COLORS   = ['#2196f3', '#00bcd4', '#ffc107', '#ff5722'];
+
+const toChartData = (obj) =>
+  Object.entries(obj).map(([name, value]) => ({ name, value }));
+
+function StatCard({ icon, label, value, variant }) {
+  return (
+    <div className={`stat-card ${variant}`}>
+      <div className="stat-icon">{icon}</div>
+      <div className="stat-content">
+        <div className="stat-label">{label}</div>
+        <div className="stat-value">{value}</div>
+      </div>
+    </div>
+  );
+}
 
 function Dashboard({ onRefresh }) {
   const [statistics, setStatistics] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchStatistics();
-  }, [onRefresh]);
-
-  const fetchStatistics = async () => {
+  const fetchStatistics = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await fetch('http://localhost:8000/statistics');
-      if (response.ok) {
-        const data = await response.json();
-        console.log('Statistics data:', data);
-        setStatistics(data);
-      } else {
-        console.error('Failed to fetch statistics:', response.status);
-      }
+      const data = await getStatistics();
+      setStatistics(data);
     } catch (err) {
-      console.error('Error fetching statistics:', err);
+      console.error('Failed to fetch statistics:', err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  if (loading) {
-    return <div className="dashboard-loading">Loading statistics...</div>;
-  }
+  useEffect(() => {
+    fetchStatistics();
+  }, [fetchStatistics, onRefresh]);
 
-  if (!statistics) {
-    return <div className="dashboard-error">No statistics available</div>;
-  }
+  if (loading) return <div className="dashboard-loading">Loading statistics...</div>;
+  if (!statistics) return <div className="dashboard-error">No statistics available</div>;
 
-  const { total_applied, total_ranked, total_filtered, fit_categories, track_distribution, score_ranges, experience_ranges, top_skills } = statistics;
+  const {
+    total_applied, total_ranked, total_filtered,
+    fit_categories, track_distribution, score_ranges,
+    experience_ranges, top_skills,
+  } = statistics;
 
-  // Calculate percentages for pie charts
-  const fitTotal = Object.values(fit_categories).reduce((a, b) => a + b, 0);
-  const trackTotal = Object.values(track_distribution).reduce((a, b) => a + b, 0);
-  const scoreTotal = Object.values(score_ranges).reduce((a, b) => a + b, 0);
-  const expTotal = Object.values(experience_ranges).reduce((a, b) => a + b, 0);
-
-  // Pie chart helper
-  const PieChart = ({ data, colors, title }) => {
-    if (!data || typeof data !== 'object') {
-      return <div className="chart-empty">Invalid data</div>;
-    }
-    
-    const total = Object.values(data).reduce((a, b) => a + b, 0);
-    if (total === 0) {
-      return (
-        <div className="pie-chart-container">
-          <h4>{title}</h4>
-          <div className="chart-empty">No data available</div>
-        </div>
-      );
-    }
-
-    let currentAngle = -90; // Start from top
-    const segments = Object.entries(data)
-      .filter(([label, value]) => value > 0) // Only include non-zero values
-      .map(([label, value], index) => {
-        const percentage = (value / total) * 100;
-        const angle = (value / total) * 360;
-        const startAngle = currentAngle;
-        const endAngle = currentAngle + angle;
-        currentAngle = endAngle;
-
-        // Convert angles to radians
-        const startRad = (startAngle * Math.PI) / 180;
-        const endRad = (endAngle * Math.PI) / 180;
-
-        // Calculate coordinates
-        const x1 = 50 + 50 * Math.cos(startRad);
-        const y1 = 50 + 50 * Math.sin(startRad);
-        const x2 = 50 + 50 * Math.cos(endRad);
-        const y2 = 50 + 50 * Math.sin(endRad);
-
-        const largeArc = angle > 180 ? 1 : 0;
-
-        // For full circle (360 degrees), use a special path
-        let pathData;
-        if (Math.abs(angle - 360) < 0.01) {
-          // Full circle
-          pathData = `M 50,50 L 50,0 A 50,50 0 1,1 50,100 A 50,50 0 1,1 50,0 Z`;
-        } else {
-          pathData = `M 50,50 L ${x1.toFixed(2)},${y1.toFixed(2)} A 50,50 0 ${largeArc},1 ${x2.toFixed(2)},${y2.toFixed(2)} Z`;
-        }
-
-        return (
-          <g key={label}>
-            <path
-              d={pathData}
-              fill={colors[index % colors.length]}
-              stroke="#fff"
-              strokeWidth="2"
-              style={{ cursor: 'pointer' }}
-            />
-          </g>
-        );
-      });
-
-    return (
-      <div className="pie-chart-container">
-        <h4>{title}</h4>
-        <div className="pie-chart-wrapper">
-          <div className="pie-chart-svg-container">
-            <svg 
-              viewBox="0 0 100 100" 
-              className="pie-chart-svg"
-              preserveAspectRatio="xMidYMid meet"
-            >
-              {/* Background circle for visibility */}
-              <circle cx="50" cy="50" r="50" fill="#f5f5f5" />
-              {segments}
-            </svg>
-          </div>
-          <div className="pie-legend">
-            {Object.entries(data)
-              .filter(([label, value]) => value > 0)
-              .map(([label, value], index) => (
-                <div key={label} className="legend-item">
-                  <span 
-                    className="legend-color" 
-                    style={{ backgroundColor: colors[index % colors.length] }}
-                  ></span>
-                  <span className="legend-label">{label}</span>
-                  <span className="legend-value">{value} ({(value / total * 100).toFixed(1)}%)</span>
-                </div>
-              ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  // Bar chart helper
-  const BarChart = ({ data, colors, title, xLabel, yLabel }) => {
-    const maxValue = Math.max(...Object.values(data), 1);
-    const entries = Object.entries(data);
-
-    return (
-      <div className="bar-chart-container">
-        <h4>{title}</h4>
-        <div className="bar-chart-wrapper">
-          <div className="bar-chart">
-            {entries.map(([label, value], index) => (
-              <div key={label} className="bar-item">
-                <div className="bar-label">{label}</div>
-                <div className="bar-wrapper">
-                  <div
-                    className="bar"
-                    style={{
-                      width: `${(value / maxValue) * 100}%`,
-                      backgroundColor: colors[index % colors.length]
-                    }}
-                  >
-                    <span className="bar-value">{value}</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const passRate = total_applied > 0
+    ? ((total_ranked / total_applied) * 100).toFixed(1)
+    : 0;
 
   return (
     <div className="dashboard">
       <div className="dashboard-header">
         <h2>📊 Recruitment Statistics</h2>
-        <button onClick={fetchStatistics} className="refresh-btn" title="Refresh Statistics">🔄</button>
+        <button onClick={fetchStatistics} className="refresh-btn" title="Refresh">🔄</button>
       </div>
 
       <div className="stats-cards">
-        <div className="stat-card primary">
-          <div className="stat-icon">👥</div>
-          <div className="stat-content">
-            <div className="stat-label">Total Applied</div>
-            <div className="stat-value">{total_applied}</div>
-          </div>
-        </div>
-
-        <div className="stat-card success">
-          <div className="stat-icon">✅</div>
-          <div className="stat-content">
-            <div className="stat-label">Ranked (PASS)</div>
-            <div className="stat-value">{total_ranked}</div>
-          </div>
-        </div>
-
-        <div className="stat-card warning">
-          <div className="stat-icon">⚠️</div>
-          <div className="stat-content">
-            <div className="stat-label">Filtered Out (FAIL)</div>
-            <div className="stat-value">{total_filtered}</div>
-          </div>
-        </div>
-
-        <div className="stat-card info">
-          <div className="stat-icon">📈</div>
-          <div className="stat-content">
-            <div className="stat-label">Pass Rate</div>
-            <div className="stat-value">
-              {total_applied > 0 ? ((total_ranked / total_applied) * 100).toFixed(1) : 0}%
-            </div>
-          </div>
-        </div>
+        <StatCard icon="👥" label="Total Applied"      value={total_applied}  variant="primary" />
+        <StatCard icon="✅" label="Ranked (PASS)"      value={total_ranked}   variant="success" />
+        <StatCard icon="⚠️" label="Filtered Out (FAIL)" value={total_filtered} variant="warning" />
+        <StatCard icon="📈" label="Pass Rate"          value={`${passRate}%`} variant="info"    />
       </div>
 
       <div className="charts-grid">
-        <PieChart
-          data={fit_categories}
-          colors={['#4caf50', '#ff9800', '#f44336']}
-          title="Fit Category Distribution"
-        />
+        {/* Fit Category */}
+        <div className="chart-card">
+          <h4>Fit Category Distribution</h4>
+          <ResponsiveContainer width="100%" height={220}>
+            <PieChart>
+              <Pie data={toChartData(fit_categories)} dataKey="value" nameKey="name"
+                cx="50%" cy="50%" outerRadius={75} label={({ name, percent }) =>
+                  percent > 0 ? `${name} ${(percent * 100).toFixed(0)}%` : ''}>
+                {toChartData(fit_categories).map((_, i) => (
+                  <Cell key={i} fill={FIT_COLORS[i % FIT_COLORS.length]} />
+                ))}
+              </Pie>
+              <Tooltip />
+              <Legend />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
 
-        <PieChart
-          data={track_distribution}
-          colors={['#667eea', '#f093fb']}
-          title="Track Distribution"
-        />
+        {/* Track Distribution */}
+        <div className="chart-card">
+          <h4>Track Distribution</h4>
+          <ResponsiveContainer width="100%" height={220}>
+            <PieChart>
+              <Pie data={toChartData(track_distribution)} dataKey="value" nameKey="name"
+                cx="50%" cy="50%" outerRadius={75} label={({ name, percent }) =>
+                  percent > 0 ? `${(percent * 100).toFixed(0)}%` : ''}>
+                {toChartData(track_distribution).map((_, i) => (
+                  <Cell key={i} fill={TRACK_COLORS[i % TRACK_COLORS.length]} />
+                ))}
+              </Pie>
+              <Tooltip />
+              <Legend />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
 
-        <BarChart
-          data={score_ranges}
-          colors={['#4caf50', '#ff9800', '#f44336']}
-          title="Score Range Distribution"
-          xLabel="Score Range"
-          yLabel="Count"
-        />
+        {/* Score Ranges */}
+        <div className="chart-card">
+          <h4>Score Range Distribution</h4>
+          <ResponsiveContainer width="100%" height={220}>
+            <BarChart data={toChartData(score_ranges)} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+              <Tooltip />
+              <Bar dataKey="value" name="Candidates" radius={[4, 4, 0, 0]}>
+                {toChartData(score_ranges).map((_, i) => (
+                  <Cell key={i} fill={SCORE_COLORS[i % SCORE_COLORS.length]} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
 
-        <BarChart
-          data={experience_ranges}
-          colors={['#2196f3', '#00bcd4', '#ffc107', '#ff5722']}
-          title="Experience Distribution (Years)"
-          xLabel="Experience Range"
-          yLabel="Count"
-        />
+        {/* Experience Distribution */}
+        <div className="chart-card">
+          <h4>Experience Distribution (Years)</h4>
+          <ResponsiveContainer width="100%" height={220}>
+            <BarChart data={toChartData(experience_ranges)} margin={{ top: 5, right: 10, left: -10, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="name" tick={{ fontSize: 12 }} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+              <Tooltip />
+              <Bar dataKey="value" name="Candidates" radius={[4, 4, 0, 0]}>
+                {toChartData(experience_ranges).map((_, i) => (
+                  <Cell key={i} fill={EXP_COLORS[i % EXP_COLORS.length]} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       </div>
 
-      <div className="top-skills-section">
-        <h3>🔥 Top Skills</h3>
-        <div className="skills-chart">
-          {top_skills.length > 0 ? (
-            top_skills.map((item, index) => {
+      {top_skills.length > 0 && (
+        <div className="top-skills-section">
+          <h3>🔥 Top Skills</h3>
+          <div className="skills-chart">
+            {top_skills.map((item, index) => {
               const maxCount = top_skills[0].count;
               return (
                 <div key={item.skill} className="skill-bar-item">
@@ -256,7 +161,7 @@ function Dashboard({ onRefresh }) {
                       className="skill-bar"
                       style={{
                         width: `${(item.count / maxCount) * 100}%`,
-                        backgroundColor: `hsl(${220 + index * 30}, 70%, 50%)`
+                        backgroundColor: `hsl(${220 + index * 30}, 70%, 50%)`,
                       }}
                     >
                       <span className="skill-count">{item.count}</span>
@@ -264,15 +169,12 @@ function Dashboard({ onRefresh }) {
                   </div>
                 </div>
               );
-            })
-          ) : (
-            <div className="no-skills">No skills data available</div>
-          )}
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
 
 export default Dashboard;
-
